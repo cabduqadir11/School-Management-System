@@ -38,19 +38,54 @@ const studentDashboardRoutes = require('./routes/studentDashboardRoutes');
 
 const app = express();
 
-// 1. MIDDLEWARE
-app.use(cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:3000',
-    credentials: true
-}));
-app.use(express.json());
+// 1. MIDDLEWARE (CORS oo taageeraya localhost, Dev Tunnels, iyo CLIENT_URL / Vercel)
+const envOrigins = (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const allowedOrigins = [
+    'http://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
+    ...envOrigins
+];
+
+const corsOptions = {
+    origin(origin, callback) {
+        if (!origin) return callback(null, true);
+
+        const isAllowed =
+            allowedOrigins.includes(origin) ||
+            origin.endsWith('.devtunnels.ms') ||
+            origin.endsWith('.vercel.app');
+
+        if (isAllowed) {
+            return callback(null, true);
+        }
+        return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+};
+
+app.use(cors(corsOptions));
+app.options('/{*splat}', cors(corsOptions));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // 2. STATIC FILES
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// TEST CONNECTION
+// TEST & HEALTH CONNECTION
 app.get('/api/test-connection', (req, res) => {
-    res.status(200).json({ message: "Backend-kii saxda ahaa waa kan kacsana!" });
+    res.status(200).json({ message: 'Backend-kii saxda ahaa waa kan kacsana!' });
+});
+
+app.get('/api/health', (req, res) => {
+    res.status(200).json({ status: 'ok' });
 });
 
 // 3. ROUTES-KA SYSTEM-KA
@@ -81,29 +116,39 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/marks', marksRoutes);
 app.use('/api/student-dashboard', studentDashboardRoutes);
 
+// 404 Handler (routes aan jirin)
+app.use((req, res) => {
+    res.status(404).json({
+        success: false,
+        message: `Route not found: ${req.method} ${req.originalUrl}`
+    });
+});
+
 // Global Catch Handler
 app.use((err, req, res, next) => {
-    console.error("🔥 GLOBAL BACKEND ERROR:", err.stack || err.message);
-    res.status(500).json({
+    console.error('🔥 GLOBAL BACKEND ERROR:', err.stack || err.message);
+    const status = err.message && err.message.startsWith('CORS blocked') ? 403 : 500;
+    res.status(status).json({
         success: false,
-        message: "Internal Server Error: " + err.message
+        message: err.message || 'Internal Server Error'
     });
 });
 
 const PORT = process.env.PORT || 5000;
 
 // 4. DATABASE SYNC & KICINTA SERVER-KA
-sequelize.sync({ alter: false })
+sequelize
+    .sync({ alter: false })
     .then(() => {
-        console.log("---------------------------------------------------------");
-        console.log("🚀 Database-kii iyo dhammaan Tables-kii waa dhaldeen! 💎");
-        console.log("---------------------------------------------------------");
+        console.log('---------------------------------------------------------');
+        console.log('🚀 Database-kii iyo dhammaan Tables-kii waa dhaldeen! 💎');
+        console.log('---------------------------------------------------------');
 
-        app.listen(PORT, () => {
+        app.listen(PORT, '0.0.0.0', () => {
             console.log(`🚀 Server-ku wuxuu ku shaqaynayaa port-ka: ${PORT}`);
-            console.log("---------------------------------------------------------");
+            console.log('---------------------------------------------------------');
         });
     })
-    .catch(err => {
-        console.log("❌ Database Sync Error: " + err.message);
+    .catch((err) => {
+        console.log('❌ Database Sync Error: ' + err.message);
     });
